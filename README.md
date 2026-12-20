@@ -2,51 +2,52 @@
 
 A configurable lead-capture platform with an embeddable website widget. This project is being developed as part of the FlyRank Backend Engineering Internship.
 
-> **Project status:** In development. This README is a starting point and will be updated as features are implemented.
+## Project Status
+
+All implementation phases (0–8) are complete. The platform is ready for internship submission review.
+
+See `AGENTS.md` for engineering standards and `BUILDLOG.md` for the honest build record.
 
 ## Overview
 
-The platform is intended to let users create and manage lead-capture widgets, embed them on external websites, collect submissions, and review captured leads.
+The platform lets users create and manage lead-capture widgets, embed them on external websites, collect submissions, and review captured leads through an owner dashboard.
 
-## Planned Features
+## Completed Features
 
-- [ ] User authentication and workspace management
-- [ ] Create, view, update, and manage widgets
-- [ ] Embeddable JavaScript widget
-- [ ] Public widget configuration and lead-submission APIs
-- [ ] Store and review lead submissions
-- [ ] Input validation and consistent API errors
-- [ ] Tenant isolation and security controls
-- [ ] Geolocation enrichment with provider fallback
-- [ ] Optional email notifications and webhook delivery
-- [ ] Background jobs with retries and failure visibility
-- [ ] Analytics and summary endpoints
-- [ ] Automated tests and deployment setup
-
-These are planned capabilities, not a claim that they are already implemented. Update the checklist as the project progresses.
+- User authentication and workspace management (JWT-based)
+- Create, view, update, and manage widgets
+- Embeddable JavaScript widget
+- Public widget configuration and lead-submission APIs
+- Store and review lead submissions
+- Input validation and consistent API errors
+- Tenant isolation and security controls
+- Geolocation enrichment with provider fallback
+- Optional email notifications and webhook delivery (stubbed)
+- Background jobs with retries and failure visibility
+- Analytics and summary endpoints
+- Automated tests and deployment setup
 
 ## Tech Stack
 
-The intended starting stack is:
-
-- **Language:** Python
+- **Language:** Python 3.11+
 - **API framework:** FastAPI
 - **Database:** PostgreSQL
 - **ORM and migrations:** SQLAlchemy and Alembic
 - **Local development:** Docker / Docker Compose
 - **Testing:** pytest and HTTPX
-- **Widget:** JavaScript
-
-The actual dependencies and versions should be recorded here after the initial project setup is in place.
+- **Widget:** Vanilla JavaScript
+- **Linting:** ruff
+- **Type checking:** mypy
 
 ## Project Structure
 
-The structure below is illustrative and will be adjusted to match the actual repository as it develops.
-
-```text
+```
 lead-capture-platform/
 ├── AGENTS.md
 ├── README.md
+├── BUILDLOG.md
+├── capstone.yaml
+├── EVIDENCE.md
 ├── docs/
 │   ├── architecture.md
 │   ├── domain_models.md
@@ -56,14 +57,23 @@ lead-capture-platform/
 │   ├── submission_flow.md
 │   ├── security_spec.md
 │   ├── event_spec.md
-│   └── decisions/            # Architecture decision records
+│   └── decisions/
 ├── app/                      # Application code
-├── tests/                    # Automated tests
-├── migrations/               # Database migrations
+│   ├── api/v1/               # HTTP routes (public, widgets, dashboard, health)
+│   ├── core/                 # Config, database, security, rate limiting
+│   ├── middleware/           # CORS, cache, correlation ID, logging
+│   ├── models/               # SQLAlchemy models
+│   ├── repositories/         # Persistence layer
+│   ├── schemas/              # Pydantic schemas
+│   └── services/             # Business logic
+├── migrations/               # Alembic migrations
 ├── scripts/                  # Utility scripts (seed, worker)
-├── docker-compose.yml        # Local services
+├── static/widget/v1/         # Embeddable widget JavaScript
+├── tests/                    # Automated tests
+├── docker-compose.yml        # Local services (db, api, worker)
 ├── Dockerfile                # Application image
 ├── .env.example              # Example configuration
+├── .gitignore
 └── pyproject.toml            # Python project configuration
 ```
 
@@ -72,7 +82,7 @@ lead-capture-platform/
 ### Prerequisites
 
 - Python 3.11+
-- Docker and Docker Compose (for PostgreSQL)
+- Docker and Docker Compose (for PostgreSQL and the worker)
 - Git
 
 ### Installation
@@ -113,17 +123,17 @@ See `.env.example` for all available options.
 **Option 1: With Docker Compose (recommended — includes PostgreSQL)**
 
 ```bash
-# Start PostgreSQL
+# Start all services (PostgreSQL, API, and background worker)
 docker compose up -d
 
-# Run database migrations
+# Run database migrations (against the dev database)
 alembic upgrade head
 
 # Seed demo data (optional)
 python scripts/seed.py
 
-# Start the API server
-uvicorn app.main:app --reload --port 8000
+# The API is available at http://localhost:8000
+# The background worker processes outbox jobs automatically
 ```
 
 **Option 2: Without Docker (if you have PostgreSQL running locally)**
@@ -132,14 +142,90 @@ uvicorn app.main:app --reload --port 8000
 # Ensure PostgreSQL is running and DATABASE_URL in .env points to it
 alembic upgrade head
 python scripts/seed.py
+
+# Start the API server
 uvicorn app.main:app --reload --port 8000
+
+# In a separate terminal, start the worker (requires PYTHONPATH)
+PYTHONPATH=/app python scripts/worker.py
 ```
 
 The API will be available at `http://localhost:8000`
 - API docs: `http://localhost:8000/docs`
 - Health check: `http://localhost:8000/api/v1/health/live`
+- Readiness check: `http://localhost:8000/api/v1/health/ready`
 
-### Run Tests
+### Docker Compose Services
+
+| Service | Container | Purpose |
+|---------|-----------|---------|
+| `db` | `leadcapture-db` | PostgreSQL 16 database |
+| `api` | `leadcapture-api` | FastAPI application (port 8000) |
+| `worker` | `leadcapture-worker` | Background outbox job processor |
+
+The worker requires `PYTHONPATH=/app` to import the `app` package when running `python scripts/worker.py`. This is set in `docker-compose.yml`.
+
+## API Endpoints
+
+### Authenticated Owner API (`/api/v1`)
+
+All endpoints require `Authorization: Bearer <token>` JWT.
+
+- `POST /api/v1/widgets` — Create widget
+- `GET /api/v1/widgets` — List workspace widgets
+- `GET /api/v1/widgets/{widget_id}` — Get one widget
+- `PATCH /api/v1/widgets/{widget_id}` — Update widget
+- `DELETE /api/v1/widgets/{widget_id}` — Delete widget
+- `GET /api/v1/widgets/{widget_id}/embed` — Embed snippet
+- `GET /api/v1/widgets/{widget_id}/submissions` — Widget submissions
+- `GET /api/v1/submissions` — Workspace submissions
+- `GET /api/v1/analytics/summary` — Workspace analytics
+
+### Public Widget API (`/public/v1`)
+
+No authentication required.
+
+- `GET /public/v1/widgets/{public_id}/config` — Widget config (with ETag/cache headers)
+- `POST /public/v1/widgets/{public_id}/submissions` — Lead submission
+
+### Widget Asset
+
+- `GET /widget/v1/widget.js` — Embeddable widget JavaScript
+
+### Health
+
+- `GET /api/v1/health/live` — Liveness probe
+- `GET /api/v1/health/ready` — Readiness probe (DB check)
+
+## Authentication
+
+Authentication uses JWT (HS256) bearer tokens. There is **no public registration or login endpoint**; tokens are generated server-side for testing via `app.core.security.create_access_token`. Every widget/dashboard request is scoped to the authenticated user's workspace, and cross-workspace access returns `404` (not `403`) to avoid leaking resource existence.
+
+## CORS Configuration
+
+Two path-scoped CORS policies are used:
+
+- **Management API (`/api`)**: `ALLOWED_ORIGINS` with full methods (GET, POST, PATCH, DELETE, OPTIONS)
+- **Public widget endpoints (`/public`, `/widget`)**: `ALLOWED_WIDGET_ORIGINS` with GET/OPTIONS only (plus POST preflight for submissions)
+
+The public widget policy permits the `Idempotency-Key` header for idempotent submission retries.
+
+## Background Worker
+
+The worker processes outbox jobs (geolocation enrichment, email notifications, webhook delivery) using `FOR UPDATE SKIP LOCKED` for safe concurrent claiming. Failed jobs are retried with exponential backoff (5s, 15s, 45s, 120s, 300s) and dead-lettered after 5 attempts. Stale locks from crashed workers are recovered after 300 seconds.
+
+## Public Widget Integration
+
+1. Create a widget via the authenticated API
+2. Get the embed snippet from `GET /api/v1/widgets/{widget_id}/embed`
+3. Place the snippet on your external website
+4. The widget loads `/widget/v1/widget.js` from your API host
+5. Visitors submit leads via `POST /public/v1/widgets/{public_id}/submissions`
+6. Submissions appear in the dashboard and analytics
+
+The embed snippet uses `PUBLIC_BASE_URL` (not the request Host header) to construct the script URL.
+
+## Run Tests
 
 ```bash
 # Run all tests (requires running PostgreSQL)
@@ -149,65 +235,9 @@ python -m pytest tests/ -v
 docker compose up -d
 alembic upgrade head
 python -m pytest tests/ -v
-```
 
-### Demo Widget
-
-Start a simple HTTP server for the demo page on a different port to test cross-origin behavior:
-
-```bash
-# Terminal 1: API server
-uvicorn app.main:app --reload --port 8000
-
-# Terminal 2: Demo page (different origin)
-cd demo
-python -m http.server 3000
-```
-
-Open `http://localhost:3000` in your browser to test the widget.
-
-## Development Workflow
-
-1. Read `AGENTS.md` before making code changes.
-2. Review the relevant technical documents in `docs/`.
-3. Inspect the current implementation before assuming a feature exists.
-4. Make one focused change at a time.
-5. Add or update tests for changed behavior.
-6. Run the relevant tests and checks.
-7. Update this README and technical documentation when implementation details change.
-
-## Documentation
-
-The `docs/` directory contains the evolving technical design for the project.
-
-| Document | Purpose |
-|---|---|
-| `architecture.md` | System components and their interactions |
-| `domain_models.md` | Core entities, relationships, and business rules |
-| `database_schema.md` | Proposed database tables, constraints, and indexes |
-| `api_contracts.md` | API endpoints, requests, responses, and errors |
-| `widget_contract.md` | Embedding, widget configuration, and browser-to-API behavior |
-| `submission_flow.md` | Lead submission lifecycle and failure handling |
-| `security_spec.md` | Security boundaries and expected controls |
-| `event_spec.md` | Background job payloads, retries, and recovery behavior |
-| `decisions/` | Architecture decision records (ADRs) |
-
-Documentation may describe proposed behavior until the corresponding implementation is completed. Keep it synchronized with the actual code.
-
-## Testing
-
-```bash
-# Run all tests
-python -m pytest tests/ -v
-
-# Run with coverage
-python -m pytest tests/ --cov=app --cov-report=term-missing
-
-# Run only unit tests (fast, no DB)
-python -m pytest tests/ -k "not integration" -v
-
-# Run integration tests (requires DB)
-python -m pytest tests/ -k "integration" -v
+# Unit tests only (no database required)
+python -m pytest tests/unit -v
 ```
 
 Code quality checks:
@@ -226,9 +256,17 @@ mypy app/
 - Maintain `.env.example` with placeholder values for required settings.
 - Validate configuration at application startup where appropriate.
 
-## Roadmap
+## Known Limitations
 
-The implementation roadmap will be maintained as the project evolves.
+- **No public registration/login endpoint**: Tokens are generated server-side for testing only.
+- **Email/webhook are stubs**: Always succeed and log-only; no real SMTP/HMAC delivery.
+- **In-memory rate limiter**: Single-process only; multi-worker deployments need Redis.
+- **Wildcard CORS fallback**: If `ALLOWED_WIDGET_ORIGINS` is empty, the public widget policy falls back to `["*"]`.
+- **Offset-based pagination only**: `next_cursor` is always `None`.
+- **Expired idempotency records not reclaimed**: Old keys remain until cleaned up by a future sweep job.
+- **Geo enrichment failure marks job succeeded**: Deliberate — optional work must not block capture.
+
+## Roadmap
 
 - [x] Initialize the application and development environment (Phase 0)
 - [x] Design decisions and documentation alignment (Phase 1)
@@ -237,8 +275,6 @@ The implementation roadmap will be maintained as the project evolves.
 - [x] Add validation, security, and reliability controls (Phases 3-6)
 - [x] Add asynchronous processing and integrations (Phase 6)
 - [x] Add analytics, deployment, and operational checks (Phases 7-8)
-
-Reorder or refine these items as implementation priorities become clearer.
 
 ## License
 
