@@ -59,11 +59,38 @@ The following test files require PostgreSQL and must be run on the designated Li
 - `tests/integration/test_submissions.py` — submission validation, rate limiting, idempotency, spam
 - `tests/integration/test_enrichment.py` — geo fallback, notification failure, dead letter
 - `tests/integration/test_dashboard.py` — dashboard listing, analytics
+- `tests/integration/test_worker.py` — outbox, retries, dead letter, stale locks, injected providers
 - `tests/test_health.py` — health endpoints
 
-VM test results (from VM execution, 142 passed / 0 failed):
+VM test results (from VM execution, 144 passed / 0 failed):
 - All integration tests pass against PostgreSQL via Docker Compose
 - All unit tests pass against PostgreSQL via Docker Compose
+
+### Docker Service Status
+
+- `leadcapture-db` (postgres:16-alpine): healthy
+- `leadcapture-api` (uvicorn app.main:app): up, serving on port 8000
+- `leadcapture-worker` (python scripts/worker.py): up, polling outbox_events with `PYTHONPATH=/app`
+
+### Live API Checks (read-only, against running API container)
+
+- `GET /api/v1/health/live` → 200
+- `GET /api/v1/health/ready` → 200
+- `GET /widget/v1/widget.js` → 200
+- `OPTIONS /public/v1/widgets/{id}/config` → 200 with `Access-Control-Allow-Methods: GET, POST, OPTIONS` and `Access-Control-Allow-Headers: ..., Idempotency-Key, ...`
+
+### External Website Widget Integration (manually verified)
+
+- External website: `http://10.120.232.17:5500`
+- API: `http://10.120.232.17:8000`
+- Widget: `d8e2584e-c948-465c-a904-a6207edccc2e`
+- Embed snippet generated with the VM IP instead of localhost
+- Widget JavaScript loaded from the API
+- Widget rendered on the separate website
+- Browser submission initially failed due to CORS preflight rejection
+- Preflight retested after CORS fix: `HTTP/1.1 200 OK`, `access-control-allow-origin: http://10.120.232.17:5500`, `access-control-allow-methods: GET, POST, OPTIONS`, `access-control-allow-headers: Accept, Accept-Language, Content-Language, Content-Type, Idempotency-Key, If-None-Match, Origin`
+- Actual lead submission from the external website succeeded
+- Submission appeared in the dashboard
 
 ## Secret Audit
 
@@ -76,6 +103,5 @@ VM test results (from VM execution, 142 passed / 0 failed):
 ## Environment
 
 - Local: Windows, Python 3.11.5, pytest 7.4.4, ruff 0.17.1, mypy 1.20.2
-- No Docker or PostgreSQL available locally (per user's no-install policy)
+- No Docker or PostgreSQL available locally
 - VM: Linux server with Docker + PostgreSQL available for integration tests
-- No missing system applications were installed locally

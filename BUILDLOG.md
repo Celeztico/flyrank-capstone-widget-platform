@@ -196,6 +196,28 @@ throughout the internship project.
 
 ---
 
+## Phase 8 — Hardening, Acceptance Evidence & Internship Submission Prep
+
+### AI Help
+- Finalized acceptance evidence in `EVIDENCE.md` with all 24 checklist items
+- Updated `README.md` with completed feature checklist and worker documentation
+- Verified Docker Compose services (db, api, worker) and migration state
+- Ran full test suite: 144 passed, 0 failed
+- Ran `ruff check .`: all checks passed
+- Ran `mypy app/`: no issues in 38 source files
+
+### Mistakes & Corrections
+- **Widget CORS preflight missing POST and Idempotency-Key**: The widget CORS policy only allowed GET/OPTIONS, blocking submission POST preflight from external origins. Updated `app/middleware/cors.py` to include POST and `Idempotency-Key` in the public widget CORS policy. Updated `tests/integration/test_public_widget.py` to assert POST is allowed and to cover `Idempotency-Key` preflight.
+- **Worker container `ModuleNotFoundError: No module named 'app'`**: Running `python scripts/worker.py` sets `sys.path[0]` to `/app/scripts` instead of `/app`, so the `app` package could not be imported. Added `PYTHONPATH: /app` to the worker service environment in `docker-compose.yml`. The worker now starts successfully, connects to PostgreSQL, and polls `outbox_events` with `FOR UPDATE SKIP LOCKED`.
+- **External browser integration**: User manually verified widget rendering and lead submission from `http://10.120.232.17:5500` against `http://10.120.232.17:8000`. CORS preflight returned `HTTP/1.1 200 OK` with matching origin and `Idempotency-Key` in allowed headers. Actual lead submission succeeded and appeared in the dashboard.
+
+### Learnings
+- Path-scoped CORS must include all methods/headers that the client actually sends (POST, Idempotency-Key).
+- Python script execution (`python scripts/worker.py`) puts the script's directory, not the CWD, on `sys.path`; `PYTHONPATH` is needed for cross-directory imports.
+- Docker Compose `command` changes take effect on `docker compose up -d` without image rebuild.
+
+---
+
 ## Remaining Risks & Limitations
 
 1. **In-memory rate limiter**: Single-process only. Multi-worker deployments need Redis (Phase 11).
@@ -206,13 +228,3 @@ throughout the internship project.
 6. **Expired idempotency records not reclaimed**: Old keys replay/conflict until cleaned up; needs sweep job (Phase 6+).
 7. **Dev database was migrated to head**: `alembic upgrade head` ran against dev DB (not `leadcapture_test`). No data was modified. This matches the checked-out code.
 
----
-
-## Follow-Up
-
-- Push Phase 6 and Phase 7 commits to `origin/dev1` (requires git credentials).
-- Run full integration test suite on VM with Docker + PostgreSQL.
-- Complete Phase 8 hardening, evidence, and `internship-submission` tag.
-- Consider Redis-backed rate limiting for multi-worker deployments (Phase 11).
-- Implement real email/webhook delivery with SMTP/HMAC (post-internship).
-- Add idempotency record cleanup job (post-internship).
